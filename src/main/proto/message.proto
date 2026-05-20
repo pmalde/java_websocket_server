@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package com.example.websocketserver;
+
+option java_package = "com.example.websocketserver.proto";
+option java_outer_classname = "MessageProto";
+
+message ClientMessage {
+    string content = 1;
+}
+
+message ServerMessage {
+    string username = 1;
+    string content = 2;
+}

@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebSocket Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .container {
+            border: 1px solid #ccc;
+            padding: 20px;
+            border-radius: 5px;
+        }
+        .auth-section {
+            border-bottom: 2px solid #ddd;
+            padding-bottom: 20px;
+            margin-bottom: 20px;
+        }
+        .auth-section input {
+            width: 150px;
+            padding: 8px;
+            margin: 5px;
+            border: 1px solid #ddd;
+            border-radius: 3px;
+        }
+        .messages {
+            height: 300px;
+            overflow-y: scroll;
+            border: 1px solid #ddd;
+            padding: 10px;
+            margin: 10px 0;
+            background-color: #f9f9f9;
+        }
+        .message {
+            margin: 5px 0;
+            padding: 5px;
+            border-radius: 3px;
+            font-size: 14px;
+        }
+        .sent {
+            background-color: #e3f2fd;
+            text-align: right;
+        }
+        .received {
+            background-color: #f3e5f5;
+        }
+        .info {
+            background-color: #fff9c4;
+        }
+        .error {
+            background-color: #ffcdd2;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 3px;
+            font-weight: bold;
+        }
+        .connected {
+            background-color: #c8e6c9;
+            color: #2e7d32;
+        }
+        .disconnected {
+            background-color: #ffcdd2;
+            color: #c62828;
+        }
+        input[type="text"] {
+            width: 70%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 3px;
+        }
+        button {
+            width: 25%;
+            padding: 10px;
+            background-color: #2196f3;
+            color: white;
+            border: none;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+        button:hover {
+            background-color: #1976d2;
+        }
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        .info-text {
+            font-size: 12px;
+            color: #666;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>WebSocket Test Client (with JWT Authentication)</h1>
+        
+        <div class="auth-section">
+            <h3>1. Authenticate</h3>
+            <input type="text" id="usernameInput" placeholder="Username" value="admin">
+            <input type="text" id="passwordInput" placeholder="Password" value="password">
+            <button id="loginButton" onclick="login()">Login</button>
+            <div class="info-text">
+                Default users: admin/password, user/password
+            </div>
+        </div>
+
+        <div class="auth-section">
+            <h3>2. Connect to WebSocket</h3>
+            <div id="status" class="status disconnected">Not Authenticated</div>
+            <button id="connectButton" onclick="connect()" disabled>Connect</button>
+            <button id="disconnectButton" onclick="disconnect()" disabled>Disconnect</button>
+        </div>
+
+        <div class="auth-section">
+            <h3>3. Send Messages</h3>
+            <div id="messages" class="messages"></div>
+            <div>
+                <input type="text" id="messageInput" placeholder="Type your message here..." disabled>
+                <button id="sendButton" onclick="sendMessage()" disabled>Send</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="container" style="margin-top: 30px;">
+        <h1>Protobuf WebSocket Test Client</h1>
+        <p class="info-text">Uses the same JWT token from authentication above.</p>
+
+        <div class="auth-section">
+            <h3>1. Connect to Protobuf WebSocket</h3>
+            <div id="proto-status" class="status disconnected">Not Authenticated</div>
+            <button id="protoConnectButton" onclick="connectProto()" disabled>Connect</button>
+            <button id="protoDisconnectButton" onclick="disconnectProto()" disabled>Disconnect</button>
+        </div>
+
+        <div class="auth-section">
+            <h3>2. Send Protobuf Messages</h3>
+            <div id="proto-messages" class="messages"></div>
+            <div>
+                <input type="text" id="protoMessageInput" placeholder="Type your message here..." disabled>
+                <button id="protoSendButton" onclick="sendProtoMessage()" disabled>Send</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/protobufjs@7/dist/protobuf.min.js"></script>
+    <script>
+        // Define proto schema inline so no .proto file fetch is needed
+        const protoSchema = `
+            syntax = "proto3";
+            message ClientMessage { string content = 1; }
+            message ServerMessage { string username = 1; string content = 2; }
+        `;
+        const protoRoot = protobuf.parse(protoSchema, { keepCase: true }).root;
+        const ClientMessage = protoRoot.lookupType("ClientMessage");
+        const ServerMessage = protoRoot.lookupType("ServerMessage");
+
+        let wsProto = null;
+        const protoStatusDiv = document.getElementById('proto-status');
+        const protoMessagesDiv = document.getElementById('proto-messages');
+        const protoMessageInput = document.getElementById('protoMessageInput');
+        const protoSendButton = document.getElementById('protoSendButton');
+        const protoConnectButton = document.getElementById('protoConnectButton');
+        const protoDisconnectButton = document.getElementById('protoDisconnectButton');
+
+        function addProtoMessage(message, type = 'received') {
+            const div = document.createElement('div');
+            div.className = `message ${type}`;
+            div.textContent = message;
+            protoMessagesDiv.appendChild(div);
+            protoMessagesDiv.scrollTop = protoMessagesDiv.scrollHeight;
+        }
+
+        function updateProtoStatus(connected) {
+            if (connected) {
+                protoStatusDiv.textContent = 'Connected (Protobuf)';
+                protoStatusDiv.className = 'status connected';
+                protoMessageInput.disabled = false;
+                protoSendButton.disabled = false;
+                protoConnectButton.disabled = true;
+                protoDisconnectButton.disabled = false;
+            } else {
+                protoStatusDiv.textContent = token ? 'Disconnected' : 'Not Authenticated';
+                protoStatusDiv.className = 'status disconnected';
+                protoMessageInput.disabled = true;
+                protoSendButton.disabled = true;
+                protoConnectButton.disabled = token ? false : true;
+                protoDisconnectButton.disabled = true;
+            }
+        }
+
+        function connectProto() {
+            if (!token) {
+                addProtoMessage('Please authenticate first', 'error');
+                return;
+            }
+
+            wsProto = new WebSocket(`ws://localhost:8080/ws/proto?token=${token}`);
+            wsProto.binaryType = 'arraybuffer';
+
+            wsProto.onopen = function() {
+                addProtoMessage('Connected to Protobuf WebSocket server', 'info');
+                updateProtoStatus(true);
+            };
+
+            wsProto.onmessage = function(event) {
+                const msg = ServerMessage.decode(new Uint8Array(event.data));
+                addProtoMessage(`Server [${msg.username}]: ${msg.content}`, 'received');
+            };
+
+            wsProto.onclose = function() {
+                addProtoMessage('Disconnected from Protobuf WebSocket server', 'info');
+                updateProtoStatus(false);
+            };
+
+            wsProto.onerror = function() {
+                addProtoMessage('Connection error: Authentication may have failed', 'error');
+                updateProtoStatus(false);
+            };
+        }
+
+        function disconnectProto() {
+            if (wsProto) wsProto.close();
+        }
+
+        function sendProtoMessage() {
+            const content = protoMessageInput.value.trim();
+            if (content && wsProto && wsProto.readyState === WebSocket.OPEN) {
+                const encoded = ClientMessage.encode(ClientMessage.create({ content })).finish();
+                wsProto.send(encoded);
+                addProtoMessage(`You: ${content}`, 'sent');
+                protoMessageInput.value = '';
+            }
+        }
+
+        protoMessageInput.addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') sendProtoMessage();
+        });
+    </script>
+    <script>
+        let ws = null;
+        let token = null;
+        const statusDiv = document.getElementById('status');
+        const messagesDiv = document.getElementById('messages');
+        const messageInput = document.getElementById('messageInput');
+        const sendButton = document.getElementById('sendButton');
+        const connectButton = document.getElementById('connectButton');
+        const disconnectButton = document.getElementById('disconnectButton');
+        const loginButton = document.getElementById('loginButton');
+
+        function addMessage(message, type = 'received') {
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${type}`;
+            messageDiv.textContent = message;
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function updateStatus(connected) {
+            if (connected) {
+                statusDiv.textContent = 'Connected';
+                statusDiv.className = 'status connected';
+                messageInput.disabled = false;
+                sendButton.disabled = false;
+                connectButton.disabled = true;
+                disconnectButton.disabled = false;
+            } else {
+                statusDiv.textContent = token ? 'Disconnected' : 'Not Authenticated';
+                statusDiv.className = 'status disconnected';
+                messageInput.disabled = true;
+                sendButton.disabled = true;
+                connectButton.disabled = token ? false : true;
+                disconnectButton.disabled = true;
+                // also unlock the protobuf connect button when authenticated
+                if (typeof updateProtoStatus === 'function') updateProtoStatus(false);
+            }
+        }
+
+        async function login() {
+            const username = document.getElementById('usernameInput').value;
+            const password = document.getElementById('passwordInput').value;
+            
+            loginButton.disabled = true;
+            addMessage('Authenticating...', 'info');
+            
+            try {
+                const response = await fetch('http://localhost:8080/api/auth/login', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ username, password })
+                });
+                
+                if (response.ok) {
+                    const data = await response.json();
+                    token = data.token;
+                    addMessage(`Authenticated as: ${data.username}`, 'info');
+                    updateStatus(false);
+                } else {
+                    addMessage('Authentication failed: Invalid credentials', 'error');
+                    loginButton.disabled = false;
+                }
+            } catch (error) {
+                addMessage(`Authentication error: ${error.message}`, 'error');
+                loginButton.disabled = false;
+            }
+        }
+
+        function connect() {
+            if (!token) {
+                addMessage('Please authenticate first', 'error');
+                return;
+            }
+            
+            ws = new WebSocket(`ws://localhost:8080/ws?token=${token}`);
+            
+            ws.onopen = function() {
+                addMessage('Connected to WebSocket server', 'info');
+                updateStatus(true);
+            };
+            
+            ws.onmessage = function(event) {
+                addMessage(`Server: ${event.data}`, 'received');
+            };
+            
+            ws.onclose = function() {
+                addMessage('Disconnected from WebSocket server', 'info');
+                updateStatus(false);
+            };
+            
+            ws.onerror = function(error) {
+                addMessage('Connection error: Authentication may have failed', 'error');
+                updateStatus(false);
+            };
+        }
+
+        function disconnect() {
+            if (ws) {
+                ws.close();
+            }
+        }
+
+        function sendMessage() {
+            const message = messageInput.value.trim();
+            if (message && ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(message);
+                addMessage(`You: ${message}`, 'sent');
+                messageInput.value = '';
+            }
+        }
+
+        // Allow sending message with Enter key
+        messageInput.addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                sendMessage();
+            }
+        });
+
+        // Update status on page load
+        updateStatus(false);
+    </script>
+</body>
+</html>
